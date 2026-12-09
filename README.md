@@ -30,8 +30,13 @@ The installer:
    A bad signature stops the installation. Without `ssh-keygen` (OpenSSH 8.1 or later), the installer
    prints a warning and checks only the SHA-256.
 4. Checks the SHA-256 of the binary.
-5. Installs it as `~/.local/bin/merlin`. It does not use `sudo` and does not change your shell files.
-   If `~/.local/bin` is not on your `PATH`, it prints the line to add.
+5. Installs it as `~/.local/bin/merlin`. It does not use `sudo`.
+6. If `~/.local/bin` is not on your `PATH`, it adds this line to the start file of your login shell:
+   `export PATH="$HOME/.local/bin:$PATH"`. The file is `~/.zshrc` for zsh, `~/.bashrc` for bash on Linux,
+   `~/.bash_profile` for bash on macOS (or `~/.bash_login` / `~/.profile` when one of them exists and
+   `~/.bash_profile` does not), `~/.config/fish/conf.d/merlin.fish` for fish, and `~/.profile` for other shells.
+   A comment line above it says that the installer added it. A second install does not add it again.
+   Open a new terminal after the install, or run the line that the installer prints.
 
 The installer does not run as root. Options (environment variables):
 
@@ -39,6 +44,7 @@ The installer does not run as root. Options (environment variables):
 |---|---|
 | `MERLIN_VERSION=0.1.0` | Install this version, not the newest |
 | `MERLIN_INSTALL_DIR=/path/bin` | Install into this dir, not `~/.local/bin` |
+| `MERLIN_NO_MODIFY_PATH=1` | Change no shell start file; only print the line to add |
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/marko0905/merlin-release/main/install.sh | MERLIN_VERSION=0.1.0 sh
@@ -52,6 +58,116 @@ merlin            # interactive mode
 
 Merlin needs a model server. In interactive mode, type `/connect` to add one (URL, model and API key).
 Print mode runs one prompt and exits: `merlin -p "explain this repo"`. `merlin --help` lists all flags.
+
+## Connect a model server
+
+Start the server first. Then type `/connect` in Merlin and fill in the three fields. The examples below show the
+values for each server. Merlin adds `/chat/completions` (after `/v1`) or `/v1/chat/completions` to the base URL.
+
+[!] Merlin is an agent: the model must support tool calls (OpenAI `tools`). A server without tool call support gives
+answers, but the model cannot read or edit files.
+
+### llama.cpp (`llama-server`, local)
+
+```bash
+llama-server -m ~/models/my-model.gguf --jinja --port 8080 --alias my-model -c 32768
+```
+
+| Field | Value |
+|---|---|
+| `Name:` | `llama` |
+| `Base URL:` | `http://127.0.0.1:8080/v1` |
+| `Key:` | empty (or the value of `--api-key`, if you set one) |
+
+- `--jinja` turns on tool calls. Without it, the model cannot use the tools.
+- `llama-server` serves one model. The model name is the `--alias` value.
+
+### vLLM (local or on a LAN host)
+
+```bash
+vllm serve Qwen/Qwen3-8B --port 8000 --served-model-name qwen3-8b \
+  --enable-auto-tool-choice --tool-call-parser hermes --api-key "$VLLM_API_KEY"
+```
+
+| Field | Value |
+|---|---|
+| `Name:` | `vllm` |
+| `Base URL:` | `http://127.0.0.1:8000/v1` (or `http://<host>:8000/v1`) |
+| `Key:` | `$VLLM_API_KEY` (empty when the server has no `--api-key`) |
+
+- `--enable-auto-tool-choice` and `--tool-call-parser` turn on tool calls. The parser depends on the model
+  family: see the vLLM tool calling docs.
+- [!] A key over plain `http` to another host is not encrypted. Merlin shows a yellow warning. Use `https` or a
+  private network (for example a VPN) for a remote server.
+
+### Ollama (local)
+
+| Field | Value |
+|---|---|
+| `Name:` | `ollama` |
+| `Base URL:` | `http://127.0.0.1:11434/v1` |
+| `Key:` | empty |
+
+### OpenRouter (remote, opt-in)
+
+```bash
+export OPENROUTER_API_KEY=sk-or-...   # for example in ~/.zshrc
+```
+
+| Field | Value |
+|---|---|
+| `Name:` | `openrouter` |
+| `Base URL:` | `https://openrouter.ai/api/v1` |
+| `Key:` | `$OPENROUTER_API_KEY` |
+
+- The model list is long. Type to search it, then pick a model that supports tools.
+- [!] Your prompts and files go to OpenRouter and the model provider.
+
+### OpenCode Go (remote)
+
+| Field | Value |
+|---|---|
+| `Name:` | `opencode-go` |
+| `Base URL:` | `https://opencode.ai/inference/go/openai/v1` |
+| `Key:` | `$OPENCODE_GO_API_KEY` |
+
+`/connect` adds the session header `x-opencode-session` for an `opencode.ai` URL. OpenCode Go refuses a chat request
+without it.
+
+### Edit the files by hand
+
+`/connect` writes `~/.config/merlin/connections.json` and `~/.config/merlin/auth.json`. You can also write them
+yourself. This `connections.json` holds all the examples above:
+
+```json
+{"connections": [
+  {"name": "llama", "kind": "openai", "baseUrl": "http://127.0.0.1:8080/v1", "model": "my-model",
+   "contextWindow": 32768},
+  {"name": "vllm", "kind": "openai", "baseUrl": "http://127.0.0.1:8000/v1", "model": "qwen3-8b",
+   "apiKeyRef": "vllm"},
+  {"name": "ollama", "kind": "openai", "baseUrl": "http://127.0.0.1:11434/v1", "model": "qwen3:8b"},
+  {"name": "openrouter", "kind": "openai", "baseUrl": "https://openrouter.ai/api/v1",
+   "model": "qwen/qwen3-coder", "apiKeyRef": "openrouter"},
+  {"name": "opencode-go", "kind": "openai", "baseUrl": "https://opencode.ai/inference/go/openai/v1",
+   "model": "qwen3.8-flash", "apiKeyRef": "opencode-go", "sessionHeader": "x-opencode-session"}
+]}
+```
+
+`auth.json` (mode 0600; a `"$NAME"` value reads the environment variable `NAME`):
+
+```json
+{
+  "vllm": "$VLLM_API_KEY",
+  "openrouter": "$OPENROUTER_API_KEY",
+  "opencode-go": "$OPENCODE_GO_API_KEY"
+}
+```
+
+- `contextWindow` (optional) is the context size in tokens. The chat footer then shows `(used/size)`.
+- `headers` (optional) adds request headers, for example for a proxy.
+- Use a connection for one run: `merlin -c openrouter`. Change the model for one run: `merlin -c openrouter -m <model>`.
+  In the chat, `/model` picks the connection and the model and saves them as the default.
+- [!] Use `127.0.0.1` or a host name. An IPv6 address such as `http://[::1]:8080` is not supported yet.
 
 ## Update
 
@@ -94,6 +210,9 @@ The first command must print `Good "merlin-release" signature`. The second must 
 rm ~/.local/bin/merlin       # the binary (or $MERLIN_INSTALL_DIR/merlin)
 rm -rf ~/.config/merlin      # settings, connections, API keys (auth.json) and sessions
 ```
+
+If the installer added the `PATH` line, remove it and the comment line above it from your shell start file
+(for example `~/.zshrc`).
 
 Remove `~/.config/merlin` only if you do not want to keep your settings and sessions. It contains your
 API keys in `auth.json`.

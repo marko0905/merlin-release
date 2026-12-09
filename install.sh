@@ -10,13 +10,18 @@
 #   3. Checks the signature of SHA256SUMS with ssh-keygen and the Merlin release key below.
 #      Without ssh-keygen it prints a warning and checks only the SHA-256.
 #   4. Checks the SHA-256 of the binary.
-#   5. Installs it as $HOME/.local/bin/merlin (or $MERLIN_INSTALL_DIR/merlin). No sudo, no rc file edits.
+#   5. Installs it as $HOME/.local/bin/merlin (or $MERLIN_INSTALL_DIR/merlin). No sudo.
+#   6. When that dir is not on your PATH, adds it in ONE shell start file, chosen by your login shell (D-105):
+#      zsh ${ZDOTDIR:-$HOME}/.zshrc; bash ~/.bashrc (Linux) or ~/.bash_profile (macOS; an existing
+#      ~/.bash_login or ~/.profile when there is no ~/.bash_profile); fish ~/.config/fish/conf.d/merlin.fish;
+#      any other shell ~/.profile. A line that is already in the file is not added again.
 #
 # Platforms: macOS on Apple silicon (aarch64-macos), Linux on x86_64 (x86_64-linux).
 #
 # Variables:
 #   MERLIN_VERSION       install this version (X.Y.Z) instead of the newest one
 #   MERLIN_INSTALL_DIR   install into this dir instead of $HOME/.local/bin
+#   MERLIN_NO_MODIFY_PATH=1  change no shell start file; only print the PATH line to add by hand
 #   MERLIN_RELEASE_API   for tests only: the URL of the release list
 #   MERLIN_RELEASE_BASE  for tests only: the download base URL (<base>/vX.Y.Z/<file>)
 #
@@ -48,6 +53,85 @@ fetch() {
         wget -q -T 30 -O "$2" "$1"
     else
         die "neither curl nor wget is installed. Install one of them and run the installer again."
+    fi
+}
+
+# path_hint DIR: the line to add by hand (the old hint; also for the opt-out and a file that cannot be written).
+path_hint() {
+    say "$1 is not on your PATH. Add this line to your shell start file (~/.zshrc or ~/.bashrc):"
+    printf '\n    export PATH="%s:$PATH"\n\n' "$1"
+}
+
+# start_file: the one shell start file for the PATH line, by the login shell $SHELL (D-105).
+start_file() {
+    case "${SHELL##*/}" in
+    zsh) printf '%s/.zshrc\n' "${ZDOTDIR:-$HOME}" ;;
+    bash)
+        if [ "$(uname -s)" = Darwin ]; then
+            # Terminal starts bash as a login shell: it reads the first of these that exists.
+            for sf_name in .bash_profile .bash_login .profile; do
+                if [ -f "$HOME/$sf_name" ]; then
+                    printf '%s/%s\n' "$HOME" "$sf_name"
+                    return 0
+                fi
+            done
+            printf '%s/.bash_profile\n' "$HOME"
+        else
+            printf '%s/.bashrc\n' "$HOME"
+        fi
+        ;;
+    fish) printf '%s/fish/conf.d/merlin.fish\n' "${XDG_CONFIG_HOME:-$HOME/.config}" ;;
+    *) printf '%s/.profile\n' "$HOME" ;;
+    esac
+}
+
+# add_to_path DIR: add DIR to PATH in the start file of the login shell (D-105). Never stops the install:
+# when the file cannot be written, it prints the old hint.
+add_to_path() {
+    ap_dir=$1
+    case "${MERLIN_NO_MODIFY_PATH:-0}" in
+    "" | 0) ;;
+    *)
+        path_hint "$ap_dir"
+        say "MERLIN_NO_MODIFY_PATH is set: no shell start file was changed."
+        return 0
+        ;;
+    esac
+    # A dir with a quote, $, backslash or backquote cannot go safely into the line: the hint only.
+    case "$ap_dir" in
+    *[\"\\\`\$]*)
+        path_hint "$ap_dir"
+        return 0
+        ;;
+    esac
+    # The line keeps $HOME as text, so it stays right when the home dir moves.
+    case "$ap_dir" in
+    "$HOME"/*) ap_expr="\$HOME/${ap_dir#"$HOME"/}" ;;
+    *) ap_expr=$ap_dir ;;
+    esac
+    ap_file=$(start_file)
+    case "$ap_file" in
+    */fish/conf.d/*) ap_line="contains -- \"$ap_expr\" \$PATH; or set -gx PATH \"$ap_expr\" \$PATH" ;;
+    *) ap_line="export PATH=\"$ap_expr:\$PATH\"" ;;
+    esac
+    case "$ap_file" in
+    "$HOME"/*) ap_show="~/${ap_file#"$HOME"/}" ;;
+    *) ap_show=$ap_file ;;
+    esac
+
+    if [ -f "$ap_file" ] && grep -qF -- "$ap_line" "$ap_file" 2>/dev/null; then
+        say "$ap_show already adds $ap_dir to PATH. Open a new terminal to use merlin."
+        return 0
+    fi
+    mkdir -p "${ap_file%/*}" 2>/dev/null
+    if printf '\n# Added by the Merlin installer (set MERLIN_NO_MODIFY_PATH=1 to skip this)\n%s\n' "$ap_line" \
+        >>"$ap_file" 2>/dev/null; then
+        say "added $ap_dir to PATH in $ap_show."
+        say "Open a new terminal, or run this line to use merlin in this terminal now:"
+        printf '\n    %s\n\n' "$ap_line"
+    else
+        say "cannot write $ap_show."
+        path_hint "$ap_dir"
     fi
 }
 
@@ -190,8 +274,7 @@ main() {
         fi
         ;;
     *)
-        say "$dir is not on your PATH. Add this line to your shell start file (~/.zshrc or ~/.bashrc):"
-        printf '\n    export PATH="%s:$PATH"\n\n' "$dir"
+        add_to_path "$dir"
         ;;
     esac
     say "run 'merlin' to start. 'merlin update' gets new versions."
