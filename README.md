@@ -59,6 +59,136 @@ merlin            # interactive mode
 Merlin needs a model server. In interactive mode, type `/connect` to add one (URL, model and API key).
 Print mode runs one prompt and exits: `merlin -p "explain this repo"`. `merlin --help` lists all flags.
 
+## Usage
+
+```
+merlin                      interactive mode (a terminal on stdin and stdout)
+merlin "first prompt"       interactive mode, the first prompt is sent at once
+merlin -p "prompt"          run one prompt (print mode)
+cmd | merlin -p ["prompt"]  prompt from stdin (after the prompt words)
+merlin --resume 1 -p "..."  continue the newest session in this directory
+merlin --resume [N]         list sessions, or continue the N-th newest
+merlin --trust [--list]     trust this project root / list trusted roots
+merlin --version            print the version
+merlin update [--check]     install the newest release (--check: only show it)
+```
+
+All words that are not flags make the prompt. Flags can come before or after the prompt words.
+
+## Limits
+
+[!] Read this before you use Merlin in a project that matters to you.
+
+- **Rules are not a security boundary.** Bash rules match the command text. A deny rule such as `Bash(rm:*)` does
+  not stop `\rm x`, `/bin/rm x` or `env rm x`. An allow rule such as `Bash(ls:*)` also lets `ls > ~/.bashrc`
+  through. The approval prompt is the real check: read each command before you allow it. `--yes` allows every
+  call that no deny rule blocks.
+- **No sandbox.** A command that the model runs has the rights of your user account. It can read and change your
+  files. Merlin removes the API key variables from the environment of these commands, but a command can still read
+  `~/.config/merlin/auth.json` and the environment that Merlin started with.
+- **No compaction yet.** When a conversation fills the context of the model, the server refuses the next request.
+  Then start a new session with `/clear`. Compaction comes in a later version.
+- **No `/undo` yet.** Merlin does not keep a copy of a file before it changes it. Use git to go back.
+- **The `grep` tool needs ripgrep (`rg`).** Without `rg` on your `PATH`, the `grep` tool is off, and the start screen
+  shows the install command for your system. The model then uses `bash` for the search (with your approval).
+
+## Flags
+
+`merlin --help` prints the same list.
+
+### Run
+
+| Flag | Argument | What it does |
+|---|---|---|
+| `-p`, `--print` | — | Run one prompt, print the answer to stdout and exit. Tool calls that need approval are denied, unless `--yes` is given. |
+| `--yes` | — | Allow all tool calls that need approval. A `deny` rule still blocks a call. [!] Use it only where it is safe for the model to run any command. |
+| `-c`, `--connect` | name | Use the connection `<name>` from `connections.json`. |
+| `-m`, `--model` | name | Use this model name in place of the model of the connection. |
+| `--mode` | `default`, `acceptEdits` or `plan` | The start mode. |
+| `--no-context-files` | — | Do not load `AGENTS.md` / `CLAUDE.md` files and `@path` imports. |
+
+Examples:
+
+```sh
+merlin -p "explain this repo"
+merlin -c opencode-go -m qwen3.8-flash          # pick a connection and a model
+merlin --mode plan "add a --dry-run flag"       # start in plan mode: no edits before you approve the plan
+merlin -p --yes "format all Zig files"          # allow all tool calls (careful)
+```
+
+### Permissions and trust
+
+| Flag | Argument | What it does |
+|---|---|---|
+| `--allowedTools` | `"<rule>,<rule>"` | Add `allow` rules for this run, for example `"Bash(make test:*),Edit(src/**)"`. |
+| `--disallowedTools` | `"<rule>,<rule>"` | Add `deny` rules for this run, for example `"Bash(rm -rf:*),Read(.env)"`. |
+| `--trust` | — | Trust this project root (saved in `config.json`) and exit. |
+| `--list` | — | With `--trust`: print the trusted project roots. |
+
+[!] Bash rules match the command text. They are not a security boundary (see Limits).
+
+Examples:
+
+```sh
+merlin --trust                                         # trust this project (once per project)
+merlin -p --allowedTools "Bash(make test:*)" "run the tests and fix the first failure"
+merlin --disallowedTools "Bash(rm -rf:*),Read(.env)"   # block these calls for this run
+```
+
+### Sessions
+
+| Flag | Argument | What it does |
+|---|---|---|
+| `--resume` | optional N | Without N: list the sessions (1 = newest). With N: continue session N (`--resume 1` = the newest). |
+| `-s`, `--session` | id | Continue the session with this id, or make a new one with it. The id has 1 to 64 characters of `A-Z a-z 0-9 _ -`. |
+
+Examples:
+
+```sh
+merlin --resume 1                       # continue the newest session of this directory
+merlin --resume                         # list the sessions
+merlin --resume 2                       # continue the second newest session
+merlin -s ci-fix-42 -p "go on with the fix"
+```
+
+### Print mode only
+
+| Flag | Argument | What it does |
+|---|---|---|
+| `-f`, `--file` | path | Attach a text file to the prompt (repeatable, at most 10 MiB each). Permission rules apply. |
+| `--max-steps` | N (1 or more) | Stop after N model requests. The model then gives a final answer without tools. Exit code 3. |
+| `--timeout` | S seconds (1 or more) | Stop the run after S seconds. Exit code 124. |
+| `--format` | `default` or `json` | `json` writes one JSON event per line on stdout. The last line is the `result`. |
+| `-q`, `--quiet` | — | No tool call and tool result lines on stderr. |
+
+[!] A CI job should set both `--max-steps` and `--timeout`.
+
+Examples:
+
+```sh
+merlin -p -f src/main.zig "explain this file"
+git diff | merlin -p "review this diff"
+merlin -p --max-steps 20 --timeout 600 --yes "fix the failing test"   # CI: both limits
+merlin -p --format json "list the TODO comments" > events.jsonl
+```
+
+### Other
+
+| Flag | What it does |
+|---|---|
+| `-h`, `--help` | Print the usage and the flags. |
+| `-v`, `--version` | Print `merlin <version>`. |
+| `update` | Install the newest release (a subcommand, not a flag). |
+| `update --check` | Only show the newest release; install nothing. |
+
+Examples:
+
+```sh
+merlin --version
+merlin update --check   # only show the newest release
+merlin update           # install the newest release
+```
+
 ## Connect a model server
 
 Start the server first. Then type `/connect` in Merlin and fill in the three fields. The examples below show the
@@ -77,9 +207,9 @@ llama-server -m ~/models/my-model.gguf --jinja --port 8080 --alias my-model -c 3
 |---|---|
 | `Name:` | `llama` |
 | `Base URL:` | `http://127.0.0.1:8080/v1` |
-| `Key:` | empty (or the value of `--api-key`, if you set one) |
+| `Key:` | empty (or the value of `llama-server --api-key`, if you set one) |
 
-- `--jinja` turns on tool calls. Without it, the model cannot use the tools.
+- `llama-server --jinja` turns on tool calls. Without it, the model cannot use the tools.
 - `llama-server` serves one model. The model name is the `--alias` value.
 
 ### vLLM (local or on a LAN host)
@@ -93,9 +223,9 @@ vllm serve Qwen/Qwen3-8B --port 8000 --served-model-name qwen3-8b \
 |---|---|
 | `Name:` | `vllm` |
 | `Base URL:` | `http://127.0.0.1:8000/v1` (or `http://<host>:8000/v1`) |
-| `Key:` | `$VLLM_API_KEY` (empty when the server has no `--api-key`) |
+| `Key:` | `$VLLM_API_KEY` (empty when the server has no `vllm serve --api-key`) |
 
-- `--enable-auto-tool-choice` and `--tool-call-parser` turn on tool calls. The parser depends on the model
+- `vllm serve --enable-auto-tool-choice` and `--tool-call-parser` turn on tool calls. The parser depends on the model
   family: see the vLLM tool calling docs.
 - [!] A key over plain `http` to another host is not encrypted. Merlin shows a yellow warning. Use `https` or a
   private network (for example a VPN) for a remote server.
