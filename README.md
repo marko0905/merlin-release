@@ -71,6 +71,7 @@ merlin --resume [N]         list sessions, or continue the N-th newest
 merlin --trust [--list]     trust this project root / list trusted roots
 merlin --version            print the version
 merlin update [--check]     install the newest release (--check: only show it)
+merlin sessions search <text>  find sessions (all folders) that hold each word
 ```
 
 All words that are not flags make the prompt. Flags can come before or after the prompt words.
@@ -86,9 +87,12 @@ All words that are not flags make the prompt. Flags can come before or after the
 - **No sandbox.** A command that the model runs has the rights of your user account. It can read and change your
   files. Merlin removes the API key variables from the environment of these commands, but a command can still read
   `~/.config/merlin/auth.json` and the environment that Merlin started with.
-- **No compaction yet.** When a conversation fills the context of the model, the server refuses the next request.
-  Then start a new session with `/clear`. Compaction comes in a later version.
-- **No `/undo` yet.** Merlin does not keep a copy of a file before it changes it. Use git to go back.
+- **Compaction needs a known context size.** Automatic compaction runs only when Merlin knows the context size of
+  the model (`contextWindow` in `connections.json`, or the server's model list). Else use `/compact` before the
+  context is full, or start a new session with `/clear`. The summary is written by the model: a small model can
+  get a fact wrong.
+- **`/undo` restores only `write` and `edit` changes.** Merlin keeps a copy of a file before these tools change it.
+  Changes that a `bash` command makes are not tracked: use git for them. An undo cannot be undone.
 - **The `grep` tool needs ripgrep (`rg`).** Without `rg` on your `PATH`, the `grep` tool is off, and the start screen
   shows the install command for your system. The model then uses `bash` for the search (with your approval).
 
@@ -180,6 +184,7 @@ merlin -p --format json "list the TODO comments" > events.jsonl
 | `-v`, `--version` | Print `merlin <version>`. |
 | `update` | Install the newest release (a subcommand, not a flag). |
 | `update --check` | Only show the newest release; install nothing. |
+| `sessions search <text>` | Find the sessions of all folders whose prompts and answers hold each word (not case-sensitive). Prints `date  id  cwd` and up to 3 matching lines per session; exit 1 when none matches. |
 
 Examples:
 
@@ -293,7 +298,8 @@ yourself. This `connections.json` holds all the examples above:
 }
 ```
 
-- `contextWindow` (optional) is the context size in tokens. The chat footer then shows `(used/size)`.
+- `contextWindow` (optional) is the context size in tokens. Without it, Merlin asks the server (`GET <baseUrl>/models`).
+  The chat footer shows `(used/size)` when the size is known.
 - `headers` (optional) adds request headers, for example for a proxy.
 - Use a connection for one run: `merlin -c openrouter`. Change the model for one run: `merlin -c openrouter -m <model>`.
   In the chat, `/model` picks the connection and the model and saves them as the default.
